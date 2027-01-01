@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
@@ -44,18 +45,33 @@ ModWindow::ModWindow(const Configuration &configuration,
                      const LaunchStore &launchStore,
                      QWidget *parent)
     : QMainWindow(parent)
+    , m_configuration(configuration)
     , m_store(store)
     , m_launchStore(launchStore)
-    , m_gamePath(configuration.gamePath)
     , m_modTable(new ModTable)
 {
-    setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(configuration.name));
+    setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(m_configuration.name));
     resize(1024, 768);
 
     createMenuBar(recentConfigurations);
     createPanels();
     reloadMods();
     reloadLaunchOptions();
+}
+
+const Configuration &ModWindow::configuration() const
+{
+    return m_configuration;
+}
+
+void ModWindow::setConfiguration(const Configuration &configuration,
+                                 const ModStore &store,
+                                 const LaunchStore &launchStore)
+{
+    m_configuration = configuration;
+    m_store = store;
+    m_launchStore = launchStore;
+    setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(m_configuration.name));
 }
 
 void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
@@ -71,6 +87,9 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
 
     QMenu *configurationsMenu = menuBar()->addMenu(tr("Configurations"));
 
+    QAction *showAction = configurationsMenu->addAction(tr("Open configuration"));
+    connect(showAction, &QAction::triggered, this, &ModWindow::showConfigurationsRequested);
+
     QMenu *recentMenu = configurationsMenu->addMenu(tr("Open recent"));
     recentMenu->setEnabled(!recentConfigurations.isEmpty());
     for (const Configuration &recent : recentConfigurations) {
@@ -79,8 +98,8 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
                 [this, recent] { emit configurationSelected(recent); });
     }
 
-    QAction *showAction = configurationsMenu->addAction(tr("Open configuration"));
-    connect(showAction, &QAction::triggered, this, &ModWindow::showConfigurationsRequested);
+    QAction *editAction = configurationsMenu->addAction(tr("Edit configuration"));
+    connect(editAction, &QAction::triggered, this, &ModWindow::editConfigurationRequested);
 
     configurationsMenu->addSeparator();
     QAction *exitAction = configurationsMenu->addAction(tr("Exit"));
@@ -100,6 +119,10 @@ void ModWindow::createPanels()
     // Queued, so that the table has finished handling the change before it can be reloaded.
     connect(m_modTable, &ModTable::modsChanged,
             this, &ModWindow::saveMods, Qt::QueuedConnection);
+
+    m_modTable->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_modTable, &QWidget::customContextMenuRequested,
+            this, &ModWindow::showModContextMenu);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
@@ -158,9 +181,60 @@ void ModWindow::saveMods()
     }
 }
 
+void ModWindow::showModContextMenu(const QPoint &pos)
+{
+    const auto mod = m_modTable->modAt(pos);
+    if (!mod)
+        return;
+
+    QMenu menu(this);
+    QAction *renameAction = menu.addAction(tr("Rename"));
+    QAction *deleteAction = menu.addAction(tr("Delete"));
+    QAction *selected = menu.exec(m_modTable->viewport()->mapToGlobal(pos));
+    if (selected == renameAction)
+        renameMod(*mod);
+    else if (selected == deleteAction)
+        deleteMod(*mod);
+}
+
+void ModWindow::renameMod(const Mod &mod)
+{
+    bool accepted = false;
+    const QString newName = QInputDialog::getText(
+        this, tr("Rename mod"), tr("Name"), QLineEdit::Normal, mod.name, &accepted).trimmed();
+    if (!accepted || newName == mod.name)
+        return;
+
+    QString errorMessage;
+    if (!m_store.rename(mod, newName, &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not rename mod"), errorMessage);
+        return;
+    }
+    reloadMods();
+}
+
+void ModWindow::deleteMod(const Mod &mod)
+{
+    const auto answer = QMessageBox::question(
+        this,
+        tr("Delete mod"),
+        tr("Delete \"%1\"? This removes the installed mod files.").arg(mod.name),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (answer != QMessageBox::Yes)
+        return;
+
+    QString errorMessage;
+    if (!m_store.remove(mod, &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not delete mod"), errorMessage);
+        return;
+    }
+    reloadMods();
+}
+
 void ModWindow::createLaunchOption()
 {
-    CreateLaunchOptionDialog dialog(m_launchStore, m_gamePath, this);
+    CreateLaunchOptionDialog dialog(m_launchStore, m_configuration.gamePath, this);
     if (dialog.exec() == QDialog::Accepted)
         reloadLaunchOptions();
 }

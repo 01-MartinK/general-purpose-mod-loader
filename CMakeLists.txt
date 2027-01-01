@@ -36,10 +36,10 @@ qt_add_executable(mod-loader
     src/ArchiveReader.h
     src/Configuration.cpp
     src/Configuration.h
+    src/ConfigurationDialog.cpp
+    src/ConfigurationDialog.h
     src/ConfigurationStore.cpp
     src/ConfigurationStore.h
-    src/CreateConfigurationDialog.cpp
-    src/CreateConfigurationDialog.h
     src/CreateLaunchOptionDialog.cpp
     src/CreateLaunchOptionDialog.h
     src/InstallModDialog.cpp

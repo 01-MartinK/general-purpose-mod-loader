@@ -9,6 +9,8 @@
 #include <atomic>
 #include <memory>
 
+class QLabel;
+class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QThread;
@@ -32,11 +34,14 @@ public:
 
 private:
     void fillTree(const QList<ArchiveEntry> &entries);
+    void updateState();
     void startInstall();
     void finishInstall();
 
     const QString m_archivePath;
     const ModStore m_store;
+    QLineEdit *m_nameEdit;
+    QLabel *m_nameErrorLabel;
     QTreeWidget *m_tree;
     QProgressBar *m_progress;
     QPushButton *m_installButton;

@@ -90,18 +90,47 @@ bool ConfigurationStore::create(const Configuration &configuration, QString *err
         return false;
     }
 
-    const QString text = QStringLiteral("name=") + configuration.name
-        + QStringLiteral("\nvalue=") + configuration.value
-        + QStringLiteral("\ngamePath=") + configuration.gamePath + QLatin1Char('\n');
-
-    QSaveFile file(QDir(folderPath).filePath(fileName));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)
-        || file.write(text.toUtf8()) < 0
-        || !file.commit()) {
-        *errorMessage = tr("Could not write the configuration file: %1").arg(file.errorString());
+    if (!writeConfiguration(folderPath, configuration, errorMessage)) {
         root.rmdir(configuration.value);
         return false;
     }
+    return true;
+}
+
+bool ConfigurationStore::update(const QString &oldValue,
+                                const Configuration &configuration,
+                                QString *errorMessage) const
+{
+    if (!Configuration::isValidValue(configuration.value)) {
+        *errorMessage = tr("The name cannot be used as a folder name.");
+        return false;
+    }
+
+    const bool renamed = configuration.value != oldValue;
+    if (configuration.value.compare(oldValue, Qt::CaseInsensitive) != 0
+        && exists(configuration.value)) {
+        *errorMessage = tr("A configuration with the value \"%1\" already exists.")
+                            .arg(configuration.value);
+        return false;
+    }
+
+    QDir root(m_rootPath);
+    const QString folderPath = root.filePath(configuration.value);
+    if (renamed && !root.rename(oldValue, configuration.value)) {
+        *errorMessage = tr("Could not rename the folder %1 to %2.")
+                            .arg(QDir::toNativeSeparators(root.filePath(oldValue)),
+                                 QDir::toNativeSeparators(folderPath));
+        return false;
+    }
+
+    if (!writeConfiguration(folderPath, configuration, errorMessage)) {
+        if (renamed)
+            root.rename(configuration.value, oldValue);
+        return false;
+    }
+
+    if (renamed)
+        renameRecent(oldValue, configuration.value);
     return true;
 }
 
@@ -127,13 +156,25 @@ void ConfigurationStore::markRecent(const Configuration &configuration) const
     values.removeAll(configuration.value);
     values.prepend(configuration.value);
     values = values.first(qMin(values.size(), maxRecent));
+    writeRecentValues(values);
+}
 
-    // Losing the recent list is not worth interrupting the user for.
-    QSaveFile file(recentFilePath());
+bool ConfigurationStore::writeConfiguration(const QString &folderPath,
+                                            const Configuration &configuration,
+                                            QString *errorMessage) const
+{
+    const QString text = QStringLiteral("name=") + configuration.name
+        + QStringLiteral("\nvalue=") + configuration.value
+        + QStringLiteral("\ngamePath=") + configuration.gamePath + QLatin1Char('\n');
+
+    QSaveFile file(QDir(folderPath).filePath(fileName));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)
-        || file.write(values.join(QLatin1Char('\n')).toUtf8()) < 0
-        || !file.commit())
-        qWarning("Could not save recent configurations: %s", qPrintable(file.errorString()));
+        || file.write(text.toUtf8()) < 0
+        || !file.commit()) {
+        *errorMessage = tr("Could not write the configuration file: %1").arg(file.errorString());
+        return false;
+    }
+    return true;
 }
 
 QString ConfigurationStore::recentFilePath() const
@@ -147,4 +188,29 @@ QStringList ConfigurationStore::readRecentValues() const
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     return QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+}
+
+void ConfigurationStore::writeRecentValues(const QStringList &values) const
+{
+    // Losing the recent list is not worth interrupting the user for.
+    QSaveFile file(recentFilePath());
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)
+        || file.write(values.join(QLatin1Char('\n')).toUtf8()) < 0
+        || !file.commit())
+        qWarning("Could not save recent configurations: %s", qPrintable(file.errorString()));
+}
+
+void ConfigurationStore::renameRecent(const QString &oldValue, const QString &newValue) const
+{
+    const QStringList values = readRecentValues();
+    if (!values.contains(oldValue))
+        return;
+
+    QStringList updated;
+    for (const QString &value : values) {
+        const QString &entry = (value == oldValue) ? newValue : value;
+        if (!updated.contains(entry))
+            updated.append(entry);
+    }
+    writeRecentValues(updated);
 }

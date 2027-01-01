@@ -64,14 +64,17 @@ void ModTable::setMods(const QList<Mod> &mods)
 QList<Mod> ModTable::mods() const
 {
     QList<Mod> mods;
-    for (int row = 0; row < topLevelItemCount(); ++row) {
-        const QTreeWidgetItem *item = topLevelItem(row);
-        mods.append({.name = item->text(NameColumn),
-                     .path = item->data(NameColumn, pathRole).toString(),
-                     .priority = row + 1,
-                     .active = item->checkState(NameColumn) == Qt::Checked});
-    }
+    for (int row = 0; row < topLevelItemCount(); ++row)
+        mods.append(modFromItem(topLevelItem(row), row));
     return mods;
+}
+
+std::optional<Mod> ModTable::modAt(const QPoint &pos) const
+{
+    QTreeWidgetItem *item = itemAt(pos);
+    if (!item)
+        return std::nullopt;
+    return modFromItem(item, indexOfTopLevelItem(item));
 }
 
 void ModTable::dropEvent(QDropEvent *event)
@@ -79,6 +82,14 @@ void ModTable::dropEvent(QDropEvent *event)
     QTreeWidget::dropEvent(event);
     updatePriorities();
     emit modsChanged();
+}
+
+Mod ModTable::modFromItem(const QTreeWidgetItem *item, int row)
+{
+    return {.name = item->text(NameColumn),
+            .path = item->data(NameColumn, pathRole).toString(),
+            .priority = row + 1,
+            .active = item->checkState(NameColumn) == Qt::Checked};
 }
 
 void ModTable::updatePriorities()

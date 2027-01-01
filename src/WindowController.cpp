@@ -1,5 +1,6 @@
 #include "WindowController.h"
 
+#include "ConfigurationDialog.h"
 #include "MainWindow.h"
 #include "ModWindow.h"
 
@@ -40,7 +41,21 @@ void WindowController::openConfiguration(const Configuration &configuration)
     connect(window, &ModWindow::configurationSelected, this, &WindowController::openConfiguration);
     connect(window, &ModWindow::showConfigurationsRequested,
             this, &WindowController::showConfigurations);
+    connect(window, &ModWindow::editConfigurationRequested, this, [this, window] {
+        editConfiguration(window);
+    });
     replaceWindow(WindowPointer(window));
+}
+
+void WindowController::editConfiguration(ModWindow *window)
+{
+    ConfigurationDialog dialog(m_store, window->configuration(), window);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const Configuration updated = dialog.configuration();
+    const QString folderPath = m_store.folderPath(updated);
+    window->setConfiguration(updated, ModStore(folderPath), LaunchStore(folderPath));
 }
 
 void WindowController::replaceWindow(WindowPointer window)

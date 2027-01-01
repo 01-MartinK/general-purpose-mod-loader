@@ -70,13 +70,13 @@ std::optional<QList<Mod>> ModStore::loadAll(QString *errorMessage) const
 }
 
 bool ModStore::install(const QString &archivePath,
+                       const QString &modName,
                        const std::atomic_bool &cancelled,
                        QString *errorMessage) const
 {
-    const QString name = QFileInfo(archivePath).completeBaseName().trimmed();
+    const QString name = modName.trimmed();
     if (!Configuration::isValidValue(name.toLower())) {
-        *errorMessage = tr("\"%1\" cannot be used as a folder name. Rename the archive and try again.")
-                            .arg(name);
+        *errorMessage = tr("\"%1\" cannot be used as a folder name.").arg(name);
         return false;
     }
 
@@ -148,6 +148,110 @@ bool ModStore::update(const QList<Mod> &mods, QString *errorMessage) const
     // Keep mods that are in the file but were not given, after the others.
     for (const QJsonObject &object : std::as_const(remaining))
         append(object);
+    return writeModList(updated, errorMessage);
+}
+
+bool ModStore::rename(const Mod &mod, const QString &newName, QString *errorMessage) const
+{
+    const QString name = newName.trimmed();
+    if (!Configuration::isValidValue(name.toLower())) {
+        *errorMessage = tr("\"%1\" cannot be used as a folder name.").arg(name);
+        return false;
+    }
+
+    auto modList = readModList(errorMessage);
+    if (!modList)
+        return false;
+
+    qsizetype index = -1;
+    for (qsizetype i = 0; i < modList->size(); ++i) {
+        if (modList->at(i).toObject().value(QLatin1String("path")).toString() == mod.path) {
+            index = i;
+            break;
+        }
+    }
+    if (index < 0) {
+        *errorMessage = tr("The mod \"%1\" was not found in modlists.json.").arg(mod.name);
+        return false;
+    }
+
+    const QString newRelativePath = QStringLiteral("mods/") + name;
+    const QDir configurationFolder(m_configurationPath);
+    const QString oldFullPath = configurationFolder.filePath(mod.path);
+    const QString newFullPath = configurationFolder.filePath(newRelativePath);
+    const bool pathChanged = newRelativePath != mod.path;
+    bool folderRenamed = false;
+
+    if (pathChanged) {
+        const bool caseOnlyChange = newRelativePath.compare(mod.path, Qt::CaseInsensitive) == 0;
+        if (!caseOnlyChange && QFileInfo::exists(newFullPath)) {
+            *errorMessage = tr("A mod named \"%1\" is already installed.").arg(name);
+            return false;
+        }
+        for (qsizetype i = 0; i < modList->size(); ++i) {
+            if (i != index
+                && modList->at(i).toObject().value(QLatin1String("path")).toString()
+                       .compare(newRelativePath, Qt::CaseInsensitive) == 0) {
+                *errorMessage = tr("A mod named \"%1\" is already installed.").arg(name);
+                return false;
+            }
+        }
+        if (QFileInfo::exists(oldFullPath)) {
+            if (!QDir().rename(oldFullPath, newFullPath)) {
+                *errorMessage = tr("Could not rename the folder %1 to %2.")
+                                    .arg(QDir::toNativeSeparators(oldFullPath),
+                                         QDir::toNativeSeparators(newFullPath));
+                return false;
+            }
+            folderRenamed = true;
+        }
+    }
+
+    QJsonObject object = modList->at(index).toObject();
+    object.insert(QStringLiteral("name"), name);
+    object.insert(QStringLiteral("path"), newRelativePath);
+    (*modList)[index] = object;
+
+    if (!writeModList(*modList, errorMessage)) {
+        if (folderRenamed)
+            QDir().rename(newFullPath, oldFullPath);
+        return false;
+    }
+    return true;
+}
+
+bool ModStore::remove(const Mod &mod, QString *errorMessage) const
+{
+    const auto modList = readModList(errorMessage);
+    if (!modList)
+        return false;
+
+    const QDir configurationFolder(m_configurationPath);
+    const QString modPath = configurationFolder.filePath(mod.path);
+    if (QFileInfo::exists(modPath)) {
+        const QString canonicalMods =
+            QFileInfo(configurationFolder.filePath(QStringLiteral("mods"))).canonicalFilePath();
+        const QString canonicalMod = QFileInfo(modPath).canonicalFilePath();
+        if (canonicalMods.isEmpty()
+            || !canonicalMod.startsWith(canonicalMods + QLatin1Char('/'))) {
+            *errorMessage = tr("Refusing to delete a folder outside the mods directory.");
+            return false;
+        }
+        if (!QDir(modPath).removeRecursively()) {
+            *errorMessage = tr("Could not delete the folder %1.")
+                                .arg(QDir::toNativeSeparators(modPath));
+            return false;
+        }
+    }
+
+    QJsonArray updated;
+    for (const QJsonValue &value : *modList) {
+        QJsonObject object = value.toObject();
+        if (object.value(QLatin1String("path")).toString() == mod.path)
+            continue;
+        object.insert(priorityKey, static_cast<int>(updated.size()) + 1);
+        updated.append(object);
+    }
     return writeModList(updated, errorMessage);
 }
 

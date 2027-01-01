@@ -34,11 +34,18 @@ public:
     // Nothing is left behind if installing fails or is cancelled.
     // Safe to call from a worker thread.
     bool install(const QString &archivePath,
+                 const QString &modName,
                  const std::atomic_bool &cancelled,
                  QString *errorMessage) const;
 
     // Saves which mods are active and renumbers the priorities to match the given order.
     bool update(const QList<Mod> &mods, QString *errorMessage) const;
+
+    // Renames the mod folder and updates its entry in modlists.json.
+    bool rename(const Mod &mod, const QString &newName, QString *errorMessage) const;
+
+    // Deletes the mod folder and removes its entry from modlists.json.
+    bool remove(const Mod &mod, QString *errorMessage) const;
 
 private:
     std::optional<QJsonArray> readModList(QString *errorMessage) const;

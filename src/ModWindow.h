@@ -23,9 +23,15 @@ public:
               const LaunchStore &launchStore,
               QWidget *parent = nullptr);
 
+    const Configuration &configuration() const;
+    void setConfiguration(const Configuration &configuration,
+                          const ModStore &store,
+                          const LaunchStore &launchStore);
+
 signals:
     void configurationSelected(const Configuration &configuration);
     void showConfigurationsRequested();
+    void editConfigurationRequested();
 
 private:
     void createMenuBar(const QList<Configuration> &recentConfigurations);
@@ -33,12 +39,15 @@ private:
     void selectModArchive();
     void reloadMods();
     void saveMods();
+    void showModContextMenu(const QPoint &pos);
+    void renameMod(const Mod &mod);
+    void deleteMod(const Mod &mod);
     void createLaunchOption();
     void reloadLaunchOptions();
 
-    const ModStore m_store;
-    const LaunchStore m_launchStore;
-    const QString m_gamePath;
+    Configuration m_configuration;
+    ModStore m_store;
+    LaunchStore m_launchStore;
     ModTable *m_modTable;
     QMenu *m_launchMenu = nullptr;
     QAction *m_createLaunchOptionAction = nullptr;

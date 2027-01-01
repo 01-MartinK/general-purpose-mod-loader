@@ -7,6 +7,8 @@
 
 #include <memory>
 
+class ModWindow;
+
 // Switches between the configuration window and the mod window.
 // Only one of them is open at a time.
 class WindowController : public QObject
@@ -29,6 +31,7 @@ private:
     };
     using WindowPointer = std::unique_ptr<QMainWindow, DeleteLater>;
 
+    void editConfiguration(ModWindow *window);
     void replaceWindow(WindowPointer window);
 
     const ConfigurationStore &m_store;

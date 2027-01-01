@@ -1,6 +1,6 @@
 #include "MainWindow.h"
 
-#include "CreateConfigurationDialog.h"
+#include "ConfigurationDialog.h"
 
 #include <QListWidget>
 #include <QPushButton>
@@ -34,7 +34,7 @@ MainWindow::MainWindow(const ConfigurationStore &store, QWidget *parent)
 
 void MainWindow::openCreateDialog()
 {
-    CreateConfigurationDialog dialog(m_store, this);
+    ConfigurationDialog dialog(m_store, this);
     if (dialog.exec() == QDialog::Accepted)
         reloadConfigurations();
 }

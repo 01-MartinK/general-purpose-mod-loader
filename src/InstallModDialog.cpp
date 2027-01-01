@@ -1,10 +1,13 @@
 #include "InstallModDialog.h"
 
+#include "Configuration.h"
+
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -40,16 +43,20 @@ InstallModDialog::InstallModDialog(const QString &archivePath,
     : QDialog(parent)
     , m_archivePath(archivePath)
     , m_store(store)
+    , m_nameEdit(new QLineEdit(QFileInfo(archivePath).completeBaseName().trimmed(), this))
+    , m_nameErrorLabel(new QLabel(tr("Cannot be used as a folder name."), this))
     , m_tree(new QTreeWidget(this))
     , m_progress(new QProgressBar(this))
 {
     setWindowTitle(tr("Install mod"));
     resize(560, 480);
 
-    auto *archiveLabel = new QLabel(QFileInfo(archivePath).fileName(), this);
-    archiveLabel->setTextFormat(Qt::PlainText);
-    archiveLabel->setWordWrap(true);
-    archiveLabel->setToolTip(QDir::toNativeSeparators(archivePath).toHtmlEscaped());
+    m_nameEdit->setPlaceholderText(tr("Mod name"));
+    m_nameEdit->setAccessibleName(tr("Mod name"));
+    m_nameEdit->setToolTip(QDir::toNativeSeparators(archivePath).toHtmlEscaped());
+
+    m_nameErrorLabel->setWordWrap(true);
+    m_nameErrorLabel->hide();
 
     m_tree->setHeaderHidden(true);
     m_tree->setUniformRowHeights(true);
@@ -63,14 +70,18 @@ InstallModDialog::InstallModDialog(const QString &archivePath,
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
     m_installButton = buttons->addButton(tr("Install"), QDialogButtonBox::AcceptRole);
     m_installButton->setDefault(true);
+    connect(m_nameEdit, &QLineEdit::textChanged, this, &InstallModDialog::updateState);
     connect(buttons, &QDialogButtonBox::accepted, this, &InstallModDialog::startInstall);
     connect(buttons, &QDialogButtonBox::rejected, this, &InstallModDialog::reject);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(archiveLabel);
+    layout->addWidget(m_nameEdit);
+    layout->addWidget(m_nameErrorLabel);
     layout->addWidget(m_tree, 1);
     layout->addWidget(m_progress);
     layout->addWidget(buttons);
+
+    updateState();
 }
 
 InstallModDialog::~InstallModDialog()
@@ -90,14 +101,24 @@ void InstallModDialog::reject()
         QDialog::reject();
 }
 
+void InstallModDialog::updateState()
+{
+    const QString name = m_nameEdit->text().trimmed();
+    const bool valid = Configuration::isValidValue(name.toLower());
+    m_nameErrorLabel->setVisible(!name.isEmpty() && !valid);
+    m_installButton->setEnabled(!m_thread && valid);
+}
+
 void InstallModDialog::startInstall()
 {
+    const QString modName = m_nameEdit->text().trimmed();
+    m_nameEdit->setEnabled(false);
     m_installButton->setEnabled(false);
     m_progress->show();
 
     // Large mods take a while to extract, so keep the window responsive.
-    m_thread.reset(QThread::create([this] {
-        m_installed = m_store.install(m_archivePath, m_cancelled, &m_errorMessage);
+    m_thread.reset(QThread::create([this, modName] {
+        m_installed = m_store.install(m_archivePath, modName, m_cancelled, &m_errorMessage);
     }));
     connect(m_thread.get(), &QThread::finished, this, &InstallModDialog::finishInstall);
     m_thread->start();
@@ -118,7 +139,8 @@ void InstallModDialog::finishInstall()
     }
 
     m_progress->hide();
-    m_installButton->setEnabled(true);
+    m_nameEdit->setEnabled(true);
+    updateState();
     QMessageBox::warning(this, tr("Could not install mod"), m_errorMessage);
 }
 
