@@ -2,30 +2,49 @@
 
 #include "ArchiveReader.h"
 #include "CreateLaunchOptionDialog.h"
+#include "CreatePathDialog.h"
+#include "Fomod.h"
+#include "FomodInstallDialog.h"
 #include "InstallModDialog.h"
 #include "ModTable.h"
 
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QVBoxLayout>
 
+#include <utility>
+
 namespace {
 
-QWidget *createPanel(const QString &title, QAbstractItemView *list)
+QWidget *createPanel(const QString &title,
+                     QAbstractItemView *list,
+                     const QList<QWidget *> &headerActions = {})
 {
     auto *panel = new QWidget;
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(new QLabel(title));
+    if (!headerActions.isEmpty()) {
+        auto *header = new QHBoxLayout;
+        header->setContentsMargins(0, 0, 0, 0);
+        header->addWidget(new QLabel(title));
+        header->addStretch();
+        for (QWidget *action : headerActions)
+            header->addWidget(action);
+        layout->addLayout(header);
+    } else {
+        layout->addWidget(new QLabel(title));
+    }
     layout->addWidget(list);
     list->setAccessibleName(title);
     return panel;
@@ -43,18 +62,24 @@ ModWindow::ModWindow(const Configuration &configuration,
                      const QList<Configuration> &recentConfigurations,
                      const ModStore &store,
                      const LaunchStore &launchStore,
+                     const PathStore &pathStore,
                      QWidget *parent)
     : QMainWindow(parent)
     , m_configuration(configuration)
     , m_store(store)
     , m_launchStore(launchStore)
+    , m_pathStore(pathStore)
     , m_modTable(new ModTable)
+    , m_launchList(new QListWidget)
+    , m_launchButton(new QPushButton(tr("Launch")))
+    , m_pathsList(new QListWidget)
 {
     setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(m_configuration.name));
     resize(1024, 768);
 
     createMenuBar(recentConfigurations);
     createPanels();
+    reloadPaths();
     reloadMods();
     reloadLaunchOptions();
 }
@@ -66,11 +91,13 @@ const Configuration &ModWindow::configuration() const
 
 void ModWindow::setConfiguration(const Configuration &configuration,
                                  const ModStore &store,
-                                 const LaunchStore &launchStore)
+                                 const LaunchStore &launchStore,
+                                 const PathStore &pathStore)
 {
     m_configuration = configuration;
     m_store = store;
     m_launchStore = launchStore;
+    m_pathStore = pathStore;
     setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(m_configuration.name));
 }
 
@@ -107,11 +134,6 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
 
     QAction *installAction = menuBar()->addAction(tr("Install mod"));
     connect(installAction, &QAction::triggered, this, &ModWindow::selectModArchive);
-
-    m_launchMenu = menuBar()->addMenu(tr("Launch"));
-    // Owned by the window, so that clearing the menu does not delete it.
-    m_createLaunchOptionAction = new QAction(tr("Create launch option"), this);
-    connect(m_createLaunchOptionAction, &QAction::triggered, this, &ModWindow::createLaunchOption);
 }
 
 void ModWindow::createPanels()
@@ -124,10 +146,37 @@ void ModWindow::createPanels()
     connect(m_modTable, &QWidget::customContextMenuRequested,
             this, &ModWindow::showModContextMenu);
 
+    auto *createLaunchButton = new QPushButton(tr("Create launch option"));
+    connect(createLaunchButton, &QPushButton::clicked, this, &ModWindow::createLaunchOption);
+    connect(m_launchButton, &QPushButton::clicked, this, &ModWindow::runSelectedLaunchOption);
+    connect(m_launchList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        const int row = m_launchList->row(item);
+        if (row >= 0 && row < m_launchOptions.size())
+            runLaunchOption(m_launchOptions.at(row));
+    });
+    connect(m_launchList, &QListWidget::itemSelectionChanged,
+            this, &ModWindow::updateLaunchButtonState);
+    m_launchList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_launchList, &QWidget::customContextMenuRequested,
+            this, &ModWindow::showLaunchContextMenu);
+    updateLaunchButtonState();
+
+    auto *createPathButton = new QPushButton(tr("Create path"));
+    connect(createPathButton, &QPushButton::clicked, this, &ModWindow::createPath);
+    m_pathsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_pathsList, &QWidget::customContextMenuRequested,
+            this, &ModWindow::showPathContextMenu);
+
+    auto *rightSplitter = new QSplitter(Qt::Vertical);
+    rightSplitter->setChildrenCollapsible(false);
+    rightSplitter->addWidget(
+        createPanel(tr("Launch"), m_launchList, {createLaunchButton, m_launchButton}));
+    rightSplitter->addWidget(createPanel(tr("Paths"), m_pathsList, {createPathButton}));
+
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
     splitter->addWidget(createPanel(tr("Mod list"), m_modTable));
-    splitter->addWidget(createPanel(tr("Active packages"), new QListWidget));
+    splitter->addWidget(rightSplitter);
     splitter->setSizes({500, 500});
 
     auto *content = new QWidget(this);
@@ -139,15 +188,16 @@ void ModWindow::createPanels()
 void ModWindow::selectModArchive()
 {
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Select mod archive"), QString(), tr("Mod archives (*.zip *.rar)"));
+        this, tr("Select mod archive"), QString(), tr("Mod archives (*.zip *.rar *.7z)"));
     if (path.isEmpty())
         return;
 
     // Some file dialogs accept a typed file name that does not match the filter.
     const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix != QLatin1String("zip") && suffix != QLatin1String("rar")) {
+    if (suffix != QLatin1String("zip") && suffix != QLatin1String("rar")
+        && suffix != QLatin1String("7z")) {
         QMessageBox::warning(this, tr("Unsupported file"),
-                             tr("Only zip and rar files can be installed."));
+                             tr("Only zip, rar, and 7z files can be installed."));
         return;
     }
 
@@ -158,9 +208,68 @@ void ModWindow::selectModArchive()
         return;
     }
 
+    if (const auto fomodFiles = findFomodFiles(*entries)) {
+        if (installFomodArchive(path, *entries, *fomodFiles))
+            return;
+    }
+
     InstallModDialog dialog(path, *entries, m_store, this);
     if (dialog.exec() == QDialog::Accepted)
         reloadMods();
+}
+
+bool ModWindow::installFomodArchive(const QString &archivePath,
+                                    const QList<ArchiveEntry> &entries,
+                                    const FomodArchiveFiles &fomodFiles)
+{
+    QSet<QString> xmlPaths{fomodFiles.moduleConfigPath};
+    if (!fomodFiles.infoPath.isEmpty())
+        xmlPaths.insert(fomodFiles.infoPath);
+
+    QString errorMessage;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto xmlFiles = readArchiveFiles(archivePath, xmlPaths, &errorMessage);
+    QApplication::restoreOverrideCursor();
+
+    std::optional<FomodConfig> config;
+    if (xmlFiles && xmlFiles->contains(fomodFiles.moduleConfigPath))
+        config = parseFomodConfig(xmlFiles->value(fomodFiles.moduleConfigPath), &errorMessage);
+    else if (errorMessage.isEmpty())
+        errorMessage = tr("Could not read ModuleConfig.xml from the archive.");
+
+    if (!config) {
+        const auto answer = QMessageBox::question(
+            this,
+            tr("Could not read FOMOD installer"),
+            tr("%1\n\nInstall the archive without the FOMOD installer instead?").arg(errorMessage),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No);
+        return answer != QMessageBox::Yes;
+    }
+
+    std::optional<FomodInfo> info;
+    if (xmlFiles && !fomodFiles.infoPath.isEmpty() && xmlFiles->contains(fomodFiles.infoPath))
+        info = parseFomodInfo(xmlFiles->value(fomodFiles.infoPath));
+
+    QHash<QString, QByteArray> imageData;
+    const QSet<QString> imagePaths =
+        collectFomodImageEntryPaths(*config, entries, fomodFiles.rootPrefix);
+    if (!imagePaths.isEmpty()) {
+        QString imageError;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        if (const auto loaded = readArchiveFiles(archivePath, imagePaths, &imageError))
+            imageData = *loaded;
+        QApplication::restoreOverrideCursor();
+    }
+
+    FomodEnvironment env;
+    env.gamePath = m_configuration.gamePath;
+
+    FomodInstallDialog dialog(
+        archivePath, entries, fomodFiles.rootPrefix, *config, info, imageData, env, m_store, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadMods();
+    return true;
 }
 
 void ModWindow::reloadMods()
@@ -246,10 +355,173 @@ void ModWindow::reloadLaunchOptions()
     if (!options)
         statusBar()->showMessage(errorMessage);
 
-    m_launchMenu->clear();
-    // Starting a launch option is not implemented yet.
-    for (const LaunchOption &option : options.value_or(QList<LaunchOption>()))
-        m_launchMenu->addAction(menuText(option.name));
-    m_launchMenu->addSeparator();
-    m_launchMenu->addAction(m_createLaunchOptionAction);
+    m_launchOptions = options.value_or(QList<LaunchOption>());
+
+    m_launchList->clear();
+    for (const LaunchOption &option : std::as_const(m_launchOptions)) {
+        auto *item = new QListWidgetItem(option.name, m_launchList);
+        const QString toolTip = option.type == LaunchOption::Type::Command
+            ? option.command
+            : (option.arguments.isEmpty()
+                   ? option.path
+                   : option.path + QLatin1Char(' ') + option.arguments);
+        item->setToolTip(toolTip);
+    }
+    updateLaunchButtonState();
+}
+
+void ModWindow::runLaunchOption(const LaunchOption &option)
+{
+    QString errorMessage;
+    if (!startLaunchOption(option, &errorMessage, m_configuration.gamePath)) {
+        QMessageBox::warning(this, tr("Could not launch \"%1\"").arg(option.name), errorMessage);
+        return;
+    }
+    statusBar()->showMessage(tr("Launched %1").arg(option.name), 5000);
+}
+
+void ModWindow::runSelectedLaunchOption()
+{
+    const auto selected = m_launchList->selectedItems();
+    if (selected.isEmpty())
+        return;
+    const int row = m_launchList->row(selected.first());
+    if (row >= 0 && row < m_launchOptions.size())
+        runLaunchOption(m_launchOptions.at(row));
+}
+
+void ModWindow::updateLaunchButtonState()
+{
+    const auto selected = m_launchList->selectedItems();
+    const int row = selected.isEmpty() ? -1 : m_launchList->row(selected.first());
+    m_launchButton->setEnabled(row >= 0 && row < m_launchOptions.size());
+}
+
+void ModWindow::showLaunchContextMenu(const QPoint &pos)
+{
+    QListWidgetItem *item = m_launchList->itemAt(pos);
+    if (!item)
+        return;
+    const int row = m_launchList->row(item);
+    if (row < 0 || row >= m_launchOptions.size())
+        return;
+
+    const LaunchOption option = m_launchOptions.at(row);
+    QMenu menu(this);
+    QAction *editAction = menu.addAction(tr("Edit"));
+    QAction *deleteAction = menu.addAction(tr("Delete"));
+    QAction *selected = menu.exec(m_launchList->viewport()->mapToGlobal(pos));
+    if (selected == editAction)
+        editLaunchOption(option);
+    else if (selected == deleteAction)
+        deleteLaunchOption(option);
+}
+
+void ModWindow::editLaunchOption(const LaunchOption &option)
+{
+    CreateLaunchOptionDialog dialog(m_launchStore, m_configuration.gamePath, option, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadLaunchOptions();
+}
+
+void ModWindow::deleteLaunchOption(const LaunchOption &option)
+{
+    const auto answer = QMessageBox::question(
+        this,
+        tr("Delete launch option"),
+        tr("Delete \"%1\"?").arg(option.name),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (answer != QMessageBox::Yes)
+        return;
+
+    QString errorMessage;
+    if (!m_launchStore.remove(option, &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not delete launch option"), errorMessage);
+        return;
+    }
+    reloadLaunchOptions();
+}
+
+void ModWindow::createPath()
+{
+    CreatePathDialog dialog(m_pathStore, m_configuration.gamePath, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadPaths();
+}
+
+void ModWindow::reloadPaths()
+{
+    QString errorMessage;
+    const auto paths = m_pathStore.loadAll(&errorMessage);
+    if (!paths)
+        statusBar()->showMessage(errorMessage);
+
+    m_paths = paths.value_or(QList<TargetPath>());
+
+    m_pathsList->clear();
+    for (const TargetPath &entry : std::as_const(m_paths)) {
+        auto *item = new QListWidgetItem(entry.name, m_pathsList);
+        item->setToolTip(entry.path);
+    }
+
+    m_modTable->setPaths(m_paths);
+}
+
+void ModWindow::showPathContextMenu(const QPoint &pos)
+{
+    QListWidgetItem *item = m_pathsList->itemAt(pos);
+    if (!item)
+        return;
+    const int row = m_pathsList->row(item);
+    if (row < 0 || row >= m_paths.size())
+        return;
+
+    const TargetPath entry = m_paths.at(row);
+    QMenu menu(this);
+    QAction *editAction = menu.addAction(tr("Edit"));
+    QAction *deleteAction = menu.addAction(tr("Delete"));
+    QAction *selected = menu.exec(m_pathsList->viewport()->mapToGlobal(pos));
+    if (selected == editAction)
+        editPath(entry);
+    else if (selected == deleteAction)
+        deletePath(entry);
+}
+
+void ModWindow::editPath(const TargetPath &entry)
+{
+    CreatePathDialog dialog(m_pathStore, m_configuration.gamePath, entry, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const TargetPath updated = dialog.targetPath();
+    if (updated.name != entry.name) {
+        QString errorMessage;
+        if (!m_store.replaceTargetPath(entry.name, updated.name, &errorMessage))
+            QMessageBox::warning(this, tr("Could not update mod paths"), errorMessage);
+    }
+    reloadPaths();
+    reloadMods();
+}
+
+void ModWindow::deletePath(const TargetPath &entry)
+{
+    const auto answer = QMessageBox::question(
+        this,
+        tr("Delete path"),
+        tr("Delete \"%1\"?").arg(entry.name),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (answer != QMessageBox::Yes)
+        return;
+
+    QString errorMessage;
+    if (!m_pathStore.remove(entry, &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not delete path"), errorMessage);
+        return;
+    }
+    if (!m_store.replaceTargetPath(entry.name, QString(), &errorMessage))
+        QMessageBox::warning(this, tr("Could not update mod paths"), errorMessage);
+    reloadPaths();
+    reloadMods();
 }

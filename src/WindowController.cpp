@@ -37,7 +37,7 @@ void WindowController::openConfiguration(const Configuration &configuration)
 
     const QString folderPath = m_store.folderPath(configuration);
     auto *window = new ModWindow(
-        configuration, recent, ModStore(folderPath), LaunchStore(folderPath));
+        configuration, recent, ModStore(folderPath), LaunchStore(folderPath), PathStore(folderPath));
     connect(window, &ModWindow::configurationSelected, this, &WindowController::openConfiguration);
     connect(window, &ModWindow::showConfigurationsRequested,
             this, &WindowController::showConfigurations);
@@ -55,7 +55,8 @@ void WindowController::editConfiguration(ModWindow *window)
 
     const Configuration updated = dialog.configuration();
     const QString folderPath = m_store.folderPath(updated);
-    window->setConfiguration(updated, ModStore(folderPath), LaunchStore(folderPath));
+    window->setConfiguration(
+        updated, ModStore(folderPath), LaunchStore(folderPath), PathStore(folderPath));
 }
 
 void WindowController::replaceWindow(WindowPointer window)

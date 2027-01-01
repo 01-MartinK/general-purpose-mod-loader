@@ -3,13 +3,16 @@
 #include "Configuration.h"
 #include "LaunchStore.h"
 #include "ModStore.h"
+#include "PathStore.h"
 
 #include <QList>
 #include <QMainWindow>
 
 class ModTable;
-class QAction;
-class QMenu;
+class QListWidget;
+class QPushButton;
+struct ArchiveEntry;
+struct FomodArchiveFiles;
 
 // Shows the mods of one opened configuration.
 class ModWindow : public QMainWindow
@@ -21,12 +24,14 @@ public:
               const QList<Configuration> &recentConfigurations,
               const ModStore &store,
               const LaunchStore &launchStore,
+              const PathStore &pathStore,
               QWidget *parent = nullptr);
 
     const Configuration &configuration() const;
     void setConfiguration(const Configuration &configuration,
                           const ModStore &store,
-                          const LaunchStore &launchStore);
+                          const LaunchStore &launchStore,
+                          const PathStore &pathStore);
 
 signals:
     void configurationSelected(const Configuration &configuration);
@@ -37,6 +42,9 @@ private:
     void createMenuBar(const QList<Configuration> &recentConfigurations);
     void createPanels();
     void selectModArchive();
+    bool installFomodArchive(const QString &archivePath,
+                             const QList<ArchiveEntry> &entries,
+                             const FomodArchiveFiles &fomodFiles);
     void reloadMods();
     void saveMods();
     void showModContextMenu(const QPoint &pos);
@@ -44,11 +52,26 @@ private:
     void deleteMod(const Mod &mod);
     void createLaunchOption();
     void reloadLaunchOptions();
+    void runLaunchOption(const LaunchOption &option);
+    void runSelectedLaunchOption();
+    void updateLaunchButtonState();
+    void showLaunchContextMenu(const QPoint &pos);
+    void editLaunchOption(const LaunchOption &option);
+    void deleteLaunchOption(const LaunchOption &option);
+    void createPath();
+    void reloadPaths();
+    void showPathContextMenu(const QPoint &pos);
+    void editPath(const TargetPath &entry);
+    void deletePath(const TargetPath &entry);
 
     Configuration m_configuration;
     ModStore m_store;
     LaunchStore m_launchStore;
+    PathStore m_pathStore;
     ModTable *m_modTable;
-    QMenu *m_launchMenu = nullptr;
-    QAction *m_createLaunchOptionAction = nullptr;
+    QList<LaunchOption> m_launchOptions;
+    QList<TargetPath> m_paths;
+    QListWidget *m_launchList;
+    QPushButton *m_launchButton;
+    QListWidget *m_pathsList;
 };

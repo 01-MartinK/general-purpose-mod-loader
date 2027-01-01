@@ -18,6 +18,7 @@ namespace {
 
 const QString priorityKey = QStringLiteral("priority");
 const QString activeKey = QStringLiteral("active");
+const QString targetPathKey = QStringLiteral("targetPath");
 
 int priorityOf(const QJsonValue &mod)
 {
@@ -64,15 +65,16 @@ std::optional<QList<Mod>> ModStore::loadAll(QString *errorMessage) const
         mods.append({object.value(QLatin1String("name")).toString(),
                      object.value(QLatin1String("path")).toString(),
                      priorityOf(object),
-                     object.value(activeKey).toBool()});
+                     object.value(activeKey).toBool(),
+                     object.value(targetPathKey).toString()});
     }
     return mods;
 }
 
-bool ModStore::install(const QString &archivePath,
-                       const QString &modName,
-                       const std::atomic_bool &cancelled,
-                       QString *errorMessage) const
+template <typename ExtractFn>
+bool ModStore::installWith(const QString &modName,
+                           ExtractFn &&extractFn,
+                           QString *errorMessage) const
 {
     const QString name = modName.trimmed();
     if (!Configuration::isValidValue(name.toLower())) {
@@ -85,7 +87,7 @@ bool ModStore::install(const QString &archivePath,
         return false;
 
     const QDir configurationFolder(m_configurationPath);
-    const Mod mod{name, QStringLiteral("mods/") + name};
+    const Mod mod{name, QStringLiteral("mods/") + name, 0, false, {}};
     const QString modPath = configurationFolder.filePath(mod.path);
     if (QFileInfo::exists(modPath)) {
         *errorMessage = tr("A mod named \"%1\" is already installed.").arg(name);
@@ -104,7 +106,7 @@ bool ModStore::install(const QString &archivePath,
         return false;
     }
     const QString extractedPath = temporary.filePath(QStringLiteral("mod"));
-    if (!extractArchive(archivePath, extractedPath, cancelled, errorMessage))
+    if (!extractFn(extractedPath))
         return false;
 
     if (!QDir().rename(extractedPath, modPath)) {
@@ -116,6 +118,38 @@ bool ModStore::install(const QString &archivePath,
         return false;
     }
     return true;
+}
+
+bool ModStore::install(const QString &archivePath,
+                       const QString &modName,
+                       const std::atomic_bool &cancelled,
+                       QString *errorMessage) const
+{
+    return installWith(
+        modName,
+        [&](const QString &extractedPath) {
+            return extractArchive(archivePath, extractedPath, cancelled, errorMessage);
+        },
+        errorMessage);
+}
+
+bool ModStore::install(const QString &archivePath,
+                       const QString &modName,
+                       const FomodInstallPlan &plan,
+                       const std::atomic_bool &cancelled,
+                       QString *errorMessage) const
+{
+    return installWith(
+        modName,
+        [&](const QString &extractedPath) {
+            return extractArchiveEntries(archivePath,
+                                         extractedPath,
+                                         plan.filesToExtract,
+                                         plan.foldersToCreate,
+                                         cancelled,
+                                         errorMessage);
+        },
+        errorMessage);
 }
 
 bool ModStore::update(const QList<Mod> &mods, QString *errorMessage) const
@@ -141,6 +175,7 @@ bool ModStore::update(const QList<Mod> &mods, QString *errorMessage) const
         if (found == remaining.end())
             continue;
         found->insert(activeKey, mod.active);
+        found->insert(targetPathKey, mod.targetPath);
         append(*found);
         remaining.erase(found);
     }
@@ -255,6 +290,29 @@ bool ModStore::remove(const Mod &mod, QString *errorMessage) const
     return writeModList(updated, errorMessage);
 }
 
+bool ModStore::replaceTargetPath(const QString &oldTargetPath,
+                                 const QString &newTargetPath,
+                                 QString *errorMessage) const
+{
+    if (oldTargetPath.isEmpty() || oldTargetPath == newTargetPath)
+        return true;
+
+    auto modList = readModList(errorMessage);
+    if (!modList)
+        return false;
+
+    bool changed = false;
+    for (qsizetype i = 0; i < modList->size(); ++i) {
+        QJsonObject object = modList->at(i).toObject();
+        if (object.value(targetPathKey).toString() == oldTargetPath) {
+            object.insert(targetPathKey, newTargetPath);
+            (*modList)[i] = object;
+            changed = true;
+        }
+    }
+    return !changed || writeModList(*modList, errorMessage);
+}
+
 std::optional<QJsonArray> ModStore::readModList(QString *errorMessage) const
 {
     QFile file(modListPath());
@@ -289,7 +347,8 @@ bool ModStore::addToModList(const Mod &mod, QString *errorMessage) const
     modList->append(QJsonObject{{QStringLiteral("name"), mod.name},
                                 {QStringLiteral("path"), mod.path},
                                 {priorityKey, priority},
-                                {activeKey, mod.active}});
+                                {activeKey, mod.active},
+                                {targetPathKey, mod.targetPath}});
     return writeModList(*modList, errorMessage);
 }
 

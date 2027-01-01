@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Fomod.h"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QList>
@@ -15,6 +17,7 @@ struct Mod
     QString path;
     int priority = 0;
     bool active = false;
+    QString targetPath;
 };
 
 // Manages the mods of one configuration. Each mod is extracted into
@@ -38,7 +41,16 @@ public:
                  const std::atomic_bool &cancelled,
                  QString *errorMessage) const;
 
-    // Saves which mods are active and renumbers the priorities to match the given order.
+    // Installs the files selected by a FOMOD installer into their mapped destinations.
+    // Nothing is left behind if installing fails or is cancelled.
+    // Safe to call from a worker thread.
+    bool install(const QString &archivePath,
+                 const QString &modName,
+                 const FomodInstallPlan &plan,
+                 const std::atomic_bool &cancelled,
+                 QString *errorMessage) const;
+
+    // Saves which mods are active, their target paths, and renumbers the priorities to match the given order.
     bool update(const QList<Mod> &mods, QString *errorMessage) const;
 
     // Renames the mod folder and updates its entry in modlists.json.
@@ -47,7 +59,16 @@ public:
     // Deletes the mod folder and removes its entry from modlists.json.
     bool remove(const Mod &mod, QString *errorMessage) const;
 
+    // Updates every mod whose targetPath matches oldTargetPath (empty newTargetPath clears it).
+    bool replaceTargetPath(const QString &oldTargetPath,
+                           const QString &newTargetPath,
+                           QString *errorMessage) const;
+
 private:
+    template <typename ExtractFn>
+    bool installWith(const QString &modName,
+                     ExtractFn &&extractFn,
+                     QString *errorMessage) const;
     std::optional<QJsonArray> readModList(QString *errorMessage) const;
     bool writeModList(const QJsonArray &modList, QString *errorMessage) const;
     bool addToModList(const Mod &mod, QString *errorMessage) const;
