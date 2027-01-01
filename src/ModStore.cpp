@@ -17,6 +17,7 @@
 namespace {
 
 const QString priorityKey = QStringLiteral("priority");
+const QString activeKey = QStringLiteral("active");
 
 int priorityOf(const QJsonValue &mod)
 {
@@ -61,7 +62,9 @@ std::optional<QList<Mod>> ModStore::loadAll(QString *errorMessage) const
     for (const QJsonValue &value : *modList) {
         const QJsonObject object = value.toObject();
         mods.append({object.value(QLatin1String("name")).toString(),
-                     object.value(QLatin1String("path")).toString()});
+                     object.value(QLatin1String("path")).toString(),
+                     priorityOf(object),
+                     object.value(activeKey).toBool()});
     }
     return mods;
 }
@@ -115,32 +118,37 @@ bool ModStore::install(const QString &archivePath,
     return true;
 }
 
-bool ModStore::reorder(const QStringList &paths, QString *errorMessage) const
+bool ModStore::update(const QList<Mod> &mods, QString *errorMessage) const
 {
     const auto modList = readModList(errorMessage);
     if (!modList)
         return false;
 
-    QList<QJsonObject> mods;
+    QList<QJsonObject> remaining;
     for (const QJsonValue &value : *modList)
-        mods.append(value.toObject());
+        remaining.append(value.toObject());
 
-    // Mods that are missing from the given order keep their place after the others.
-    const auto position = [&paths](const QJsonObject &mod) {
-        const qsizetype index = paths.indexOf(mod.value(QLatin1String("path")).toString());
-        return index < 0 ? paths.size() : index;
+    QJsonArray updated;
+    const auto append = [&updated](QJsonObject object) {
+        object.insert(priorityKey, static_cast<int>(updated.size()) + 1);
+        updated.append(object);
     };
-    std::stable_sort(mods.begin(), mods.end(),
-                     [&position](const QJsonObject &a, const QJsonObject &b) {
-                         return position(a) < position(b);
-                     });
-
-    QJsonArray reordered;
-    for (QJsonObject &mod : mods) {
-        mod.insert(priorityKey, static_cast<int>(reordered.size()) + 1);
-        reordered.append(mod);
+    for (const Mod &mod : mods) {
+        const auto found = std::find_if(
+            remaining.begin(), remaining.end(), [&mod](const QJsonObject &object) {
+                return object.value(QLatin1String("path")).toString() == mod.path;
+            });
+        if (found == remaining.end())
+            continue;
+        found->insert(activeKey, mod.active);
+        append(*found);
+        remaining.erase(found);
     }
-    return writeModList(reordered, errorMessage);
+
+    // Keep mods that are in the file but were not given, after the others.
+    for (const QJsonObject &object : std::as_const(remaining))
+        append(object);
+    return writeModList(updated, errorMessage);
 }
 
 std::optional<QJsonArray> ModStore::readModList(QString *errorMessage) const
@@ -176,7 +184,8 @@ bool ModStore::addToModList(const Mod &mod, QString *errorMessage) const
     const int priority = modList->isEmpty() ? 1 : priorityOf(modList->last()) + 1;
     modList->append(QJsonObject{{QStringLiteral("name"), mod.name},
                                 {QStringLiteral("path"), mod.path},
-                                {priorityKey, priority}});
+                                {priorityKey, priority},
+                                {activeKey, mod.active}});
     return writeModList(*modList, errorMessage);
 }
 

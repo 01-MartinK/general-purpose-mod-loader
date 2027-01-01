@@ -1,12 +1,15 @@
 #pragma once
 
 #include "Configuration.h"
+#include "LaunchStore.h"
 #include "ModStore.h"
 
 #include <QList>
 #include <QMainWindow>
 
-class QListWidget;
+class ModTable;
+class QAction;
+class QMenu;
 
 // Shows the mods of one opened configuration.
 class ModWindow : public QMainWindow
@@ -17,6 +20,7 @@ public:
     ModWindow(const Configuration &configuration,
               const QList<Configuration> &recentConfigurations,
               const ModStore &store,
+              const LaunchStore &launchStore,
               QWidget *parent = nullptr);
 
 signals:
@@ -28,8 +32,14 @@ private:
     void createPanels();
     void selectModArchive();
     void reloadMods();
-    void saveModOrder();
+    void saveMods();
+    void createLaunchOption();
+    void reloadLaunchOptions();
 
     const ModStore m_store;
-    QListWidget *m_modList;
+    const LaunchStore m_launchStore;
+    const QString m_gamePath;
+    ModTable *m_modTable;
+    QMenu *m_launchMenu = nullptr;
+    QAction *m_createLaunchOptionAction = nullptr;
 };

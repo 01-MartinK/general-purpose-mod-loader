@@ -4,7 +4,6 @@
 #include <QJsonArray>
 #include <QList>
 #include <QString>
-#include <QStringList>
 
 #include <atomic>
 #include <optional>
@@ -14,6 +13,8 @@ struct Mod
     QString name;
     // Relative to the configuration folder, so the folder can be moved.
     QString path;
+    int priority = 0;
+    bool active = false;
 };
 
 // Manages the mods of one configuration. Each mod is extracted into
@@ -36,8 +37,8 @@ public:
                  const std::atomic_bool &cancelled,
                  QString *errorMessage) const;
 
-    // Renumbers the priorities to match the given order of mod paths.
-    bool reorder(const QStringList &paths, QString *errorMessage) const;
+    // Saves which mods are active and renumbers the priorities to match the given order.
+    bool update(const QList<Mod> &mods, QString *errorMessage) const;
 
 private:
     std::optional<QJsonArray> readModList(QString *errorMessage) const;

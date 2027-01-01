@@ -40,12 +40,18 @@ qt_add_executable(mod-loader
     src/ConfigurationStore.h
     src/CreateConfigurationDialog.cpp
     src/CreateConfigurationDialog.h
+    src/CreateLaunchOptionDialog.cpp
+    src/CreateLaunchOptionDialog.h
     src/InstallModDialog.cpp
     src/InstallModDialog.h
+    src/LaunchStore.cpp
+    src/LaunchStore.h
     src/MainWindow.cpp
     src/MainWindow.h
     src/ModStore.cpp
     src/ModStore.h
+    src/ModTable.cpp
+    src/ModTable.h
     src/ModWindow.cpp
     src/ModWindow.h
     src/WindowController.cpp

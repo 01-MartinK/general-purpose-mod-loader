@@ -34,7 +34,9 @@ void WindowController::openConfiguration(const Configuration &configuration)
         return other.value == configuration.value;
     });
 
-    auto *window = new ModWindow(configuration, recent, ModStore(m_store.folderPath(configuration)));
+    const QString folderPath = m_store.folderPath(configuration);
+    auto *window = new ModWindow(
+        configuration, recent, ModStore(folderPath), LaunchStore(folderPath));
     connect(window, &ModWindow::configurationSelected, this, &WindowController::openConfiguration);
     connect(window, &ModWindow::showConfigurationsRequested,
             this, &WindowController::showConfigurations);

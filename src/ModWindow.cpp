@@ -1,7 +1,9 @@
 #include "ModWindow.h"
 
 #include "ArchiveReader.h"
+#include "CreateLaunchOptionDialog.h"
 #include "InstallModDialog.h"
+#include "ModTable.h"
 
 #include <QApplication>
 #include <QFileDialog>
@@ -17,7 +19,7 @@
 
 namespace {
 
-QWidget *createPanel(const QString &title, QListWidget *list)
+QWidget *createPanel(const QString &title, QAbstractItemView *list)
 {
     auto *panel = new QWidget;
     auto *layout = new QVBoxLayout(panel);
@@ -28,15 +30,24 @@ QWidget *createPanel(const QString &title, QListWidget *list)
     return panel;
 }
 
+// A single "&" in a menu text marks a shortcut key instead of being shown.
+QString menuText(QString text)
+{
+    return text.replace(QLatin1Char('&'), QStringLiteral("&&"));
+}
+
 } // namespace
 
 ModWindow::ModWindow(const Configuration &configuration,
                      const QList<Configuration> &recentConfigurations,
                      const ModStore &store,
+                     const LaunchStore &launchStore,
                      QWidget *parent)
     : QMainWindow(parent)
     , m_store(store)
-    , m_modList(new QListWidget)
+    , m_launchStore(launchStore)
+    , m_gamePath(configuration.gamePath)
+    , m_modTable(new ModTable)
 {
     setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(configuration.name));
     resize(1024, 768);
@@ -44,28 +55,31 @@ ModWindow::ModWindow(const Configuration &configuration,
     createMenuBar(recentConfigurations);
     createPanels();
     reloadMods();
+    reloadLaunchOptions();
 }
 
 void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
 {
     // The native macOS menu bar sits outside the window and does not show
-    // top-level actions that have no submenu, such as "Launch".
+    // top-level actions that have no submenu, such as "Install mod".
     menuBar()->setNativeMenuBar(false);
+    // Styling the bar turns off the native look of its items, so they are styled as well.
+    menuBar()->setStyleSheet(QStringLiteral(
+        "QMenuBar { border-bottom: 1px solid palette(placeholder-text); padding: 4px; }"
+        "QMenuBar::item { padding: 4px 10px; background: transparent; }"
+        "QMenuBar::item:selected { background: palette(highlight); color: palette(highlighted-text); }"));
 
     QMenu *configurationsMenu = menuBar()->addMenu(tr("Configurations"));
 
     QMenu *recentMenu = configurationsMenu->addMenu(tr("Open recent"));
     recentMenu->setEnabled(!recentConfigurations.isEmpty());
     for (const Configuration &recent : recentConfigurations) {
-        // A single "&" in a menu text marks a shortcut key instead of being shown.
-        QString text = recent.name;
-        text.replace(QLatin1Char('&'), QStringLiteral("&&"));
-        QAction *action = recentMenu->addAction(text);
+        QAction *action = recentMenu->addAction(menuText(recent.name));
         connect(action, &QAction::triggered, this,
                 [this, recent] { emit configurationSelected(recent); });
     }
 
-    QAction *showAction = configurationsMenu->addAction(tr("Show configuration"));
+    QAction *showAction = configurationsMenu->addAction(tr("Open configuration"));
     connect(showAction, &QAction::triggered, this, &ModWindow::showConfigurationsRequested);
 
     configurationsMenu->addSeparator();
@@ -75,20 +89,21 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
     QAction *installAction = menuBar()->addAction(tr("Install mod"));
     connect(installAction, &QAction::triggered, this, &ModWindow::selectModArchive);
 
-    // Not implemented yet.
-    menuBar()->addAction(tr("Launch"));
+    m_launchMenu = menuBar()->addMenu(tr("Launch"));
+    // Owned by the window, so that clearing the menu does not delete it.
+    m_createLaunchOptionAction = new QAction(tr("Create launch option"), this);
+    connect(m_createLaunchOptionAction, &QAction::triggered, this, &ModWindow::createLaunchOption);
 }
 
 void ModWindow::createPanels()
 {
-    m_modList->setDragDropMode(QAbstractItemView::InternalMove);
-    // Queued, so that the list has finished handling the drop before it can be reloaded.
-    connect(m_modList->model(), &QAbstractItemModel::rowsMoved,
-            this, &ModWindow::saveModOrder, Qt::QueuedConnection);
+    // Queued, so that the table has finished handling the change before it can be reloaded.
+    connect(m_modTable, &ModTable::modsChanged,
+            this, &ModWindow::saveMods, Qt::QueuedConnection);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
-    splitter->addWidget(createPanel(tr("Mod list"), m_modList));
+    splitter->addWidget(createPanel(tr("Mod list"), m_modTable));
     splitter->addWidget(createPanel(tr("Active packages"), new QListWidget));
     splitter->setSizes({500, 500});
 
@@ -127,31 +142,40 @@ void ModWindow::selectModArchive()
 
 void ModWindow::reloadMods()
 {
-    m_modList->clear();
-
     QString errorMessage;
     const auto mods = m_store.loadAll(&errorMessage);
-    if (!mods) {
+    if (!mods)
         statusBar()->showMessage(errorMessage);
-        return;
-    }
-    for (const Mod &mod : *mods) {
-        auto *item = new QListWidgetItem(mod.name, m_modList);
-        item->setData(Qt::UserRole, mod.path);
-        // Mods can be dropped between other mods, but not onto them.
-        item->setFlags(item->flags() & ~Qt::ItemIsDropEnabled);
+    m_modTable->setMods(mods.value_or(QList<Mod>()));
+}
+
+void ModWindow::saveMods()
+{
+    QString errorMessage;
+    if (!m_store.update(m_modTable->mods(), &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not save the mod list"), errorMessage);
+        reloadMods();
     }
 }
 
-void ModWindow::saveModOrder()
+void ModWindow::createLaunchOption()
 {
-    QStringList paths;
-    for (int row = 0; row < m_modList->count(); ++row)
-        paths.append(m_modList->item(row)->data(Qt::UserRole).toString());
+    CreateLaunchOptionDialog dialog(m_launchStore, m_gamePath, this);
+    if (dialog.exec() == QDialog::Accepted)
+        reloadLaunchOptions();
+}
 
+void ModWindow::reloadLaunchOptions()
+{
     QString errorMessage;
-    if (!m_store.reorder(paths, &errorMessage)) {
-        QMessageBox::warning(this, tr("Could not save the mod order"), errorMessage);
-        reloadMods();
-    }
+    const auto options = m_launchStore.loadAll(&errorMessage);
+    if (!options)
+        statusBar()->showMessage(errorMessage);
+
+    m_launchMenu->clear();
+    // Starting a launch option is not implemented yet.
+    for (const LaunchOption &option : options.value_or(QList<LaunchOption>()))
+        m_launchMenu->addAction(menuText(option.name));
+    m_launchMenu->addSeparator();
+    m_launchMenu->addAction(m_createLaunchOptionAction);
 }
