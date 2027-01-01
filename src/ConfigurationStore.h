@@ -18,6 +18,7 @@ public:
 
     QList<Configuration> loadAll() const;
     bool exists(const QString &value) const;
+    QString folderPath(const Configuration &configuration) const;
 
     // Returns false and sets errorMessage if the configuration was not created.
     bool create(const Configuration &configuration, QString *errorMessage) const;

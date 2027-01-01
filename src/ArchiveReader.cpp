@@ -1,0 +1,195 @@
+#include "ArchiveReader.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QStringList>
+
+#include <archive.h>
+#include <archive_entry.h>
+
+#include <array>
+#include <memory>
+
+namespace {
+
+constexpr size_t blockSize = 64 * 1024;
+
+using ReaderPointer = std::unique_ptr<archive, decltype(&archive_read_free)>;
+
+ReaderPointer createReader()
+{
+    ReaderPointer reader(archive_read_new(), &archive_read_free);
+    archive_read_support_format_zip(reader.get());
+    archive_read_support_format_rar(reader.get());
+    archive_read_support_format_rar5(reader.get());
+    return reader;
+}
+
+QString translate(const char *text)
+{
+    return QCoreApplication::translate("ArchiveReader", text);
+}
+
+QString readerError(archive *reader)
+{
+    const char *details = archive_error_string(reader);
+    return details ? QString::fromLocal8Bit(details)
+                   : translate("The archive could not be read.");
+}
+
+QString entryPath(archive_entry *entry)
+{
+    QString path;
+    if (const char *utf8 = archive_entry_pathname_utf8(entry))
+        path = QString::fromUtf8(utf8);
+    else if (const char *raw = archive_entry_pathname(entry))
+        path = QString::fromLocal8Bit(raw);
+
+    // Some Windows tools write backslashes as folder separators.
+    return path.replace(QLatin1Char('\\'), QLatin1Char('/'));
+}
+
+int openArchive(archive *reader, const QString &path)
+{
+#ifdef Q_OS_WIN
+    return archive_read_open_filename_w(reader, path.toStdWString().c_str(), blockSize);
+#else
+    return archive_read_open_filename(reader, QFile::encodeName(path).constData(), blockSize);
+#endif
+}
+
+// Turns an entry path into a path relative to the target folder. Returns nothing
+// if the path is empty or would end up outside that folder.
+std::optional<QString> safeRelativePath(const QString &path)
+{
+    QStringList safeParts;
+    const QStringList parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        if (part == QLatin1String("."))
+            continue;
+        if (part == QLatin1String(".."))
+            return std::nullopt;
+#ifdef Q_OS_WIN
+        // A colon selects a drive or an alternate data stream.
+        if (part.contains(QLatin1Char(':')))
+            return std::nullopt;
+#endif
+        safeParts.append(part);
+    }
+    if (safeParts.isEmpty())
+        return std::nullopt;
+    return safeParts.join(QLatin1Char('/'));
+}
+
+bool extractFile(archive *reader, const QString &filePath,
+                 const std::atomic_bool &cancelled, QString *errorMessage)
+{
+    QFile file(filePath);
+    if (!QDir().mkpath(QFileInfo(filePath).path()) || !file.open(QIODevice::WriteOnly)) {
+        *errorMessage = translate("Could not create the file %1.").arg(filePath);
+        return false;
+    }
+
+    std::array<char, blockSize> buffer;
+    while (!cancelled) {
+        const la_ssize_t size = archive_read_data(reader, buffer.data(), buffer.size());
+        if (size < 0) {
+            *errorMessage = readerError(reader);
+            return false;
+        }
+        if (size > 0 && file.write(buffer.data(), size) == size)
+            continue;
+        if (size == 0 && file.flush())
+            return true;
+
+        *errorMessage = translate("Could not write the file %1: %2")
+                            .arg(filePath, file.errorString());
+        return false;
+    }
+    *errorMessage = translate("Cancelled.");
+    return false;
+}
+
+} // namespace
+
+std::optional<QList<ArchiveEntry>> readArchiveEntries(const QString &archivePath,
+                                                      QString *errorMessage)
+{
+    const ReaderPointer reader = createReader();
+
+    QList<ArchiveEntry> entries;
+    int result = openArchive(reader.get(), archivePath);
+    while (result >= ARCHIVE_WARN && result != ARCHIVE_EOF) {
+        archive_entry *entry = nullptr;
+        result = archive_read_next_header(reader.get(), &entry);
+        if (result >= ARCHIVE_WARN && result != ARCHIVE_EOF)
+            entries.append({entryPath(entry), archive_entry_filetype(entry) == AE_IFDIR});
+    }
+
+    if (result != ARCHIVE_EOF) {
+        *errorMessage = readerError(reader.get());
+        return std::nullopt;
+    }
+    if (entries.isEmpty()) {
+        *errorMessage = translate("The archive is empty.");
+        return std::nullopt;
+    }
+    return entries;
+}
+
+bool extractArchive(const QString &archivePath,
+                    const QString &targetFolder,
+                    const std::atomic_bool &cancelled,
+                    QString *errorMessage)
+{
+    const QDir target(targetFolder);
+    if (!target.mkpath(QStringLiteral("."))) {
+        *errorMessage = translate("Could not create the folder %1.").arg(targetFolder);
+        return false;
+    }
+
+    const ReaderPointer reader = createReader();
+    if (openArchive(reader.get(), archivePath) < ARCHIVE_WARN) {
+        *errorMessage = readerError(reader.get());
+        return false;
+    }
+
+    while (!cancelled) {
+        archive_entry *entry = nullptr;
+        const int result = archive_read_next_header(reader.get(), &entry);
+        if (result == ARCHIVE_EOF)
+            return true;
+        if (result < ARCHIVE_WARN) {
+            *errorMessage = readerError(reader.get());
+            return false;
+        }
+
+        const QString path = entryPath(entry);
+        const auto type = archive_entry_filetype(entry);
+        const auto relativePath = safeRelativePath(path);
+        if (type == AE_IFDIR) {
+            // The root folder itself is sometimes listed as "./".
+            if (!relativePath && !path.contains(QLatin1String("..")))
+                continue;
+            if (relativePath && target.mkpath(*relativePath))
+                continue;
+            *errorMessage = translate("Could not create the folder %1.").arg(path);
+            return false;
+        }
+
+        // Links could point outside the target folder.
+        const bool isRegularFile = type == AE_IFREG
+            && !archive_entry_hardlink(entry) && !archive_entry_symlink(entry);
+        if (!relativePath || !isRegularFile) {
+            *errorMessage = translate("The archive contains an unsafe or unsupported entry: %1")
+                                .arg(path);
+            return false;
+        }
+        if (!extractFile(reader.get(), target.filePath(*relativePath), cancelled, errorMessage))
+            return false;
+    }
+    *errorMessage = translate("Cancelled.");
+    return false;
+}

@@ -66,6 +66,11 @@ bool ConfigurationStore::exists(const QString &value) const
     return QFileInfo::exists(QDir(m_rootPath).filePath(value));
 }
 
+QString ConfigurationStore::folderPath(const Configuration &configuration) const
+{
+    return QDir(m_rootPath).filePath(configuration.value);
+}
+
 bool ConfigurationStore::create(const Configuration &configuration, QString *errorMessage) const
 {
     if (!Configuration::isValidValue(configuration.value)) {

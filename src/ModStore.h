@@ -1,0 +1,49 @@
+#pragma once
+
+#include <QCoreApplication>
+#include <QJsonArray>
+#include <QList>
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <optional>
+
+struct Mod
+{
+    QString name;
+    // Relative to the configuration folder, so the folder can be moved.
+    QString path;
+};
+
+// Manages the mods of one configuration. Each mod is extracted into
+// <configuration>/mods/<name> and listed in <configuration>/modlists.json.
+// Priorities start at 1, which is the top of the list.
+class ModStore
+{
+    Q_DECLARE_TR_FUNCTIONS(ModStore)
+
+public:
+    explicit ModStore(const QString &configurationPath);
+
+    // Sorted by priority.
+    // Returns nothing and sets errorMessage if the mod list cannot be read.
+    std::optional<QList<Mod>> loadAll(QString *errorMessage) const;
+
+    // Nothing is left behind if installing fails or is cancelled.
+    // Safe to call from a worker thread.
+    bool install(const QString &archivePath,
+                 const std::atomic_bool &cancelled,
+                 QString *errorMessage) const;
+
+    // Renumbers the priorities to match the given order of mod paths.
+    bool reorder(const QStringList &paths, QString *errorMessage) const;
+
+private:
+    std::optional<QJsonArray> readModList(QString *errorMessage) const;
+    bool writeModList(const QJsonArray &modList, QString *errorMessage) const;
+    bool addToModList(const Mod &mod, QString *errorMessage) const;
+    QString modListPath() const;
+
+    QString m_configurationPath;
+};
