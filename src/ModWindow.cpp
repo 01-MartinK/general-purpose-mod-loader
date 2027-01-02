@@ -11,6 +11,7 @@
 #include "Preprocess.h"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -24,6 +25,7 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -112,7 +114,7 @@ void ModWindow::setConfiguration(const Configuration &configuration,
 void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
 {
     // The native macOS menu bar sits outside the window and does not show
-    // top-level actions that have no submenu, such as "Install mod".
+    // top-level actions that have no submenu, such as "Show game path".
     menuBar()->setNativeMenuBar(false);
     // Styling the bar turns off the native look of its items, so they are styled as well.
     menuBar()->setStyleSheet(QStringLiteral(
@@ -139,6 +141,9 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
     configurationsMenu->addSeparator();
     QAction *exitAction = configurationsMenu->addAction(tr("Exit"));
     connect(exitAction, &QAction::triggered, qApp, &QApplication::quit);
+
+    QAction *showGamePathAction = menuBar()->addAction(tr("Show game path"));
+    connect(showGamePathAction, &QAction::triggered, this, &ModWindow::showGamePath);
 }
 
 void ModWindow::createPanels()
@@ -182,13 +187,17 @@ void ModWindow::createPanels()
 
     auto *preprocessButton = new QPushButton(tr("Preprocess"));
     connect(preprocessButton, &QPushButton::clicked, this, &ModWindow::runPreprocess);
-    
+
+    auto *clearButton = new QPushButton(tr("Clear"));
+    connect(clearButton, &QPushButton::clicked, this, &ModWindow::clearPaths);
+
     auto *installButton = new QPushButton(tr("Install mod"));
     connect(installButton, &QPushButton::clicked, this, &ModWindow::selectModArchive);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
-    splitter->addWidget(createPanel(tr("Mod list"), m_modTable, {preprocessButton, installButton}));
+    splitter->addWidget(
+        createPanel(tr("Mod list"), m_modTable, {preprocessButton, clearButton, installButton}));
     splitter->addWidget(rightSplitter);
     splitter->setSizes({500, 500});
 
@@ -311,6 +320,27 @@ void ModWindow::updateHelper()
         m_preprocessor.addListener(m_helper.get());
 }
 
+void ModWindow::showGamePath()
+{
+    const QString path = m_configuration.gamePath.trimmed();
+    if (path.isEmpty() || !QFileInfo(path).isDir()) {
+        QMessageBox::warning(
+            this,
+            tr("Game path not found"),
+            path.isEmpty()
+                ? tr("No game path is configured.")
+                : tr("The game path does not exist: %1").arg(QDir::toNativeSeparators(path)));
+        return;
+    }
+
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+        QMessageBox::warning(
+            this,
+            tr("Could not open game path"),
+            tr("Could not open %1 in the file explorer.").arg(QDir::toNativeSeparators(path)));
+    }
+}
+
 void ModWindow::runPreprocess()
 {
     QString errorMessage;
@@ -332,6 +362,20 @@ void ModWindow::runPreprocess()
         tr("Preprocess complete: %1 linked, %2 removed")
             .arg(result.linkedFiles)
             .arg(result.removedLinks),
+        5000);
+}
+
+void ModWindow::clearPaths()
+{
+    QString errorMessage;
+    ClearResult result;
+    if (!clearTargetPaths(m_store.configurationPath(), m_paths, &errorMessage, &result)) {
+        if (!errorMessage.isEmpty())
+            QMessageBox::warning(this, tr("Clear failed"), errorMessage);
+        return;
+    }
+    statusBar()->showMessage(
+        tr("Clear complete: %1 removed").arg(result.removedFiles),
         5000);
 }
 
@@ -399,6 +443,10 @@ void ModWindow::deleteMod(const Mod &mod)
         return;
 
     QString errorMessage;
+    if (!removeModLinks(m_store.configurationPath(), mod, m_paths, &errorMessage)) {
+        QMessageBox::warning(this, tr("Could not delete mod"), errorMessage);
+        return;
+    }
     if (!m_store.remove(mod, &errorMessage)) {
         QMessageBox::warning(this, tr("Could not delete mod"), errorMessage);
         return;

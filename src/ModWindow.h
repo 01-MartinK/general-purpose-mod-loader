@@ -52,7 +52,9 @@ private:
     void reloadMods();
     void saveMods();
     void updateHelper();
+    void showGamePath();
     void runPreprocess();
+    void clearPaths();
     void showModContextMenu(const QPoint &pos);
     void previewModFiles(const Mod &mod);
     void renameMod(const Mod &mod);
