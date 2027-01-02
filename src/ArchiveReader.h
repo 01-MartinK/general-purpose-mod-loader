@@ -35,6 +35,25 @@ bool extractArchive(const QString &archivePath,
                     const std::atomic_bool &cancelled,
                     QString *errorMessage);
 
+// Extracts only the subtree under rootPath (relative to the archive root) into targetFolder,
+// stripping rootPath from the extracted paths. An empty rootPath extracts the full archive.
+// Returns false and sets errorMessage on failure, which can leave some files extracted.
+bool extractArchive(const QString &archivePath,
+                    const QString &targetFolder,
+                    const QString &rootPath,
+                    const std::atomic_bool &cancelled,
+                    QString *errorMessage);
+
+// Extracts the subtree under rootPath while skipping any files or folders listed in
+// ignoredPaths (relative to the archive root).
+// Returns false and sets errorMessage on failure, which can leave some files extracted.
+bool extractArchive(const QString &archivePath,
+                    const QString &targetFolder,
+                    const QString &rootPath,
+                    const QSet<QString> &ignoredPaths,
+                    const std::atomic_bool &cancelled,
+                    QString *errorMessage);
+
 // Extracts only the specified entries from an archive to specific relative destination paths
 // inside targetFolder, and creates any requested empty folders.
 // Returns false and sets errorMessage on failure, which can leave some files extracted.

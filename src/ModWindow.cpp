@@ -6,9 +6,12 @@
 #include "Fomod.h"
 #include "FomodInstallDialog.h"
 #include "InstallModDialog.h"
+#include "ModFilesDialog.h"
 #include "ModTable.h"
+#include "Preprocess.h"
 
 #include <QApplication>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -29,14 +32,17 @@ namespace {
 
 QWidget *createPanel(const QString &title,
                      QAbstractItemView *list,
-                     const QList<QWidget *> &headerActions = {})
+                     const QList<QWidget *> &headerActions = {},
+                     const QList<QWidget *> &leadingHeaderActions = {})
 {
     auto *panel = new QWidget;
     auto *layout = new QVBoxLayout(panel);
     layout->setContentsMargins(0, 0, 0, 0);
-    if (!headerActions.isEmpty()) {
+    if (!headerActions.isEmpty() || !leadingHeaderActions.isEmpty()) {
         auto *header = new QHBoxLayout;
         header->setContentsMargins(0, 0, 0, 0);
+        for (QWidget *action : leadingHeaderActions)
+            header->addWidget(action);
         header->addWidget(new QLabel(title));
         header->addStretch();
         for (QWidget *action : headerActions)
@@ -79,6 +85,7 @@ ModWindow::ModWindow(const Configuration &configuration,
 
     createMenuBar(recentConfigurations);
     createPanels();
+    updateHelper();
     reloadPaths();
     reloadMods();
     reloadLaunchOptions();
@@ -98,6 +105,7 @@ void ModWindow::setConfiguration(const Configuration &configuration,
     m_store = store;
     m_launchStore = launchStore;
     m_pathStore = pathStore;
+    updateHelper();
     setWindowTitle(tr("%1 - General Purpose Mod Loader").arg(m_configuration.name));
 }
 
@@ -131,9 +139,6 @@ void ModWindow::createMenuBar(const QList<Configuration> &recentConfigurations)
     configurationsMenu->addSeparator();
     QAction *exitAction = configurationsMenu->addAction(tr("Exit"));
     connect(exitAction, &QAction::triggered, qApp, &QApplication::quit);
-
-    QAction *installAction = menuBar()->addAction(tr("Install mod"));
-    connect(installAction, &QAction::triggered, this, &ModWindow::selectModArchive);
 }
 
 void ModWindow::createPanels()
@@ -156,6 +161,7 @@ void ModWindow::createPanels()
     });
     connect(m_launchList, &QListWidget::itemSelectionChanged,
             this, &ModWindow::updateLaunchButtonState);
+    m_launchList->setFont(m_modTable->font());
     m_launchList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_launchList, &QWidget::customContextMenuRequested,
             this, &ModWindow::showLaunchContextMenu);
@@ -163,6 +169,7 @@ void ModWindow::createPanels()
 
     auto *createPathButton = new QPushButton(tr("Create path"));
     connect(createPathButton, &QPushButton::clicked, this, &ModWindow::createPath);
+    m_pathsList->setFont(m_modTable->font());
     m_pathsList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_pathsList, &QWidget::customContextMenuRequested,
             this, &ModWindow::showPathContextMenu);
@@ -173,9 +180,15 @@ void ModWindow::createPanels()
         createPanel(tr("Launch"), m_launchList, {createLaunchButton, m_launchButton}));
     rightSplitter->addWidget(createPanel(tr("Paths"), m_pathsList, {createPathButton}));
 
+    auto *preprocessButton = new QPushButton(tr("Preprocess"));
+    connect(preprocessButton, &QPushButton::clicked, this, &ModWindow::runPreprocess);
+    
+    auto *installButton = new QPushButton(tr("Install mod"));
+    connect(installButton, &QPushButton::clicked, this, &ModWindow::selectModArchive);
+
     auto *splitter = new QSplitter(Qt::Horizontal);
     splitter->setChildrenCollapsible(false);
-    splitter->addWidget(createPanel(tr("Mod list"), m_modTable));
+    splitter->addWidget(createPanel(tr("Mod list"), m_modTable, {preprocessButton, installButton}));
     splitter->addWidget(rightSplitter);
     splitter->setSizes({500, 500});
 
@@ -290,6 +303,38 @@ void ModWindow::saveMods()
     }
 }
 
+void ModWindow::updateHelper()
+{
+    m_preprocessor.clearListeners();
+    m_helper = createHelper(m_configuration.helper);
+    if (m_helper)
+        m_preprocessor.addListener(m_helper.get());
+}
+
+void ModWindow::runPreprocess()
+{
+    QString errorMessage;
+    PreprocessResult result;
+    PreprocessContext context;
+    context.configurationPath = m_store.configurationPath();
+    context.gamePath = m_configuration.gamePath;
+    context.mods = m_modTable->mods();
+    context.paths = m_paths;
+    context.parentWidget = this;
+
+    const bool ok = m_preprocessor.run(context, &errorMessage, &result);
+    if (!ok) {
+        if (!errorMessage.isEmpty())
+            QMessageBox::warning(this, tr("Preprocess failed"), errorMessage);
+        return;
+    }
+    statusBar()->showMessage(
+        tr("Preprocess complete: %1 linked, %2 removed")
+            .arg(result.linkedFiles)
+            .arg(result.removedLinks),
+        5000);
+}
+
 void ModWindow::showModContextMenu(const QPoint &pos)
 {
     const auto mod = m_modTable->modAt(pos);
@@ -297,13 +342,33 @@ void ModWindow::showModContextMenu(const QPoint &pos)
         return;
 
     QMenu menu(this);
+    QAction *previewFilesAction = menu.addAction(tr("Preview files"));
     QAction *renameAction = menu.addAction(tr("Rename"));
     QAction *deleteAction = menu.addAction(tr("Delete"));
     QAction *selected = menu.exec(m_modTable->viewport()->mapToGlobal(pos));
-    if (selected == renameAction)
+    if (selected == previewFilesAction)
+        previewModFiles(*mod);
+    else if (selected == renameAction)
         renameMod(*mod);
     else if (selected == deleteAction)
         deleteMod(*mod);
+}
+
+void ModWindow::previewModFiles(const Mod &mod)
+{
+    const QString modPath = mod.path.isEmpty()
+        ? QString()
+        : QDir(m_store.configurationPath()).filePath(mod.path);
+    if (modPath.isEmpty() || !QFileInfo(modPath).isDir()) {
+        QMessageBox::warning(
+            this,
+            tr("Mod folder not found"),
+            tr("The folder for \"%1\" does not exist.").arg(mod.name));
+        return;
+    }
+
+    ModFilesDialog dialog(mod.name, modPath, this);
+    dialog.exec();
 }
 
 void ModWindow::renameMod(const Mod &mod)

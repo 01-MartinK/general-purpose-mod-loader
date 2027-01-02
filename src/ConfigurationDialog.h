@@ -6,6 +6,7 @@
 
 #include <optional>
 
+class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -39,5 +40,6 @@ private:
     QLineEdit *m_nameEdit;
     QLabel *m_valueLabel;
     QLineEdit *m_gamePathEdit;
+    QComboBox *m_helperCombo;
     QPushButton *m_saveButton;
 };

@@ -214,6 +214,63 @@ bool extractArchive(const QString &archivePath,
                     const std::atomic_bool &cancelled,
                     QString *errorMessage)
 {
+    return extractArchive(archivePath, targetFolder, QString(), {}, cancelled, errorMessage);
+}
+
+bool extractArchive(const QString &archivePath,
+                    const QString &targetFolder,
+                    const QString &rootPath,
+                    const std::atomic_bool &cancelled,
+                    QString *errorMessage)
+{
+    return extractArchive(archivePath, targetFolder, rootPath, {}, cancelled, errorMessage);
+}
+
+bool extractArchive(const QString &archivePath,
+                    const QString &targetFolder,
+                    const QString &rootPath,
+                    const QSet<QString> &ignoredPaths,
+                    const std::atomic_bool &cancelled,
+                    QString *errorMessage)
+{
+    QString normalizedRoot;
+    QString rootPrefix;
+    if (!rootPath.trimmed().isEmpty()) {
+        QString slashRoot = rootPath;
+        slashRoot.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const auto safeRoot = safeRelativePath(slashRoot);
+        if (!safeRoot) {
+            if (slashRoot.contains(QLatin1String(".."))) {
+                *errorMessage = translate("The archive contains an unsafe or unsupported entry: %1")
+                                    .arg(rootPath);
+                return false;
+            }
+        } else {
+            normalizedRoot = *safeRoot;
+            rootPrefix = normalizedRoot + QLatin1Char('/');
+        }
+    }
+
+    QSet<QString> normalizedIgnored;
+    QStringList ignoredPrefixes;
+    for (const QString &ignored : ignoredPaths) {
+        QString slashIgnored = ignored;
+        slashIgnored.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        if (const auto safe = safeRelativePath(slashIgnored)) {
+            normalizedIgnored.insert(*safe);
+            ignoredPrefixes.append(*safe + QLatin1Char('/'));
+        }
+    }
+    const auto isIgnored = [&](const QString &entryRelPath) {
+        if (normalizedIgnored.contains(entryRelPath))
+            return true;
+        for (const QString &prefix : std::as_const(ignoredPrefixes)) {
+            if (entryRelPath.startsWith(prefix))
+                return true;
+        }
+        return false;
+    };
+
     const QDir target(targetFolder);
     if (!target.mkpath(QStringLiteral("."))) {
         *errorMessage = translate("Could not create the folder %1.").arg(targetFolder);
@@ -239,23 +296,43 @@ bool extractArchive(const QString &archivePath,
         const QString path = entryPath(entry);
         const auto type = archive_entry_filetype(entry);
         const auto relativePath = safeRelativePath(path);
-        if (type == AE_IFDIR) {
+        if (!relativePath) {
             // The root folder itself is sometimes listed as "./".
-            if (!relativePath && !path.contains(QLatin1String("..")))
+            if (type == AE_IFDIR && !path.contains(QLatin1String("..")))
                 continue;
-            if (relativePath && target.mkpath(*relativePath))
+            if (!normalizedRoot.isEmpty())
+                continue;
+            *errorMessage = translate("The archive contains an unsafe or unsupported entry: %1")
+                                .arg(path);
+            return false;
+        }
+
+        if (isIgnored(*relativePath))
+            continue;
+
+        QString destinationPath = *relativePath;
+        if (!normalizedRoot.isEmpty()) {
+            if (destinationPath == normalizedRoot)
+                continue;
+            if (!destinationPath.startsWith(rootPrefix))
+                continue;
+            destinationPath = destinationPath.mid(rootPrefix.size());
+        }
+
+        if (type == AE_IFDIR) {
+            if (target.mkpath(destinationPath))
                 continue;
             *errorMessage = translate("Could not create the folder %1.").arg(path);
             return false;
         }
 
         // Links could point outside the target folder.
-        if (!relativePath || !isSafeRegularFile(entry)) {
+        if (!isSafeRegularFile(entry)) {
             *errorMessage = translate("The archive contains an unsafe or unsupported entry: %1")
                                 .arg(path);
             return false;
         }
-        if (!extractFile(reader.get(), target.filePath(*relativePath), cancelled, errorMessage))
+        if (!extractFile(reader.get(), target.filePath(destinationPath), cancelled, errorMessage))
             return false;
     }
     *errorMessage = translate("Cancelled.");

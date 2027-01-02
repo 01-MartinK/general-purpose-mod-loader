@@ -4,9 +4,13 @@
 #include "LaunchStore.h"
 #include "ModStore.h"
 #include "PathStore.h"
+#include "Preprocess.h"
+#include "helpers/Helper.h"
 
 #include <QList>
 #include <QMainWindow>
+
+#include <memory>
 
 class ModTable;
 class QListWidget;
@@ -47,7 +51,10 @@ private:
                              const FomodArchiveFiles &fomodFiles);
     void reloadMods();
     void saveMods();
+    void updateHelper();
+    void runPreprocess();
     void showModContextMenu(const QPoint &pos);
+    void previewModFiles(const Mod &mod);
     void renameMod(const Mod &mod);
     void deleteMod(const Mod &mod);
     void createLaunchOption();
@@ -68,6 +75,8 @@ private:
     ModStore m_store;
     LaunchStore m_launchStore;
     PathStore m_pathStore;
+    Preprocessor m_preprocessor;
+    std::unique_ptr<Helper> m_helper;
     ModTable *m_modTable;
     QList<LaunchOption> m_launchOptions;
     QList<TargetPath> m_paths;

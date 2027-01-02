@@ -53,6 +53,11 @@ ModStore::ModStore(const QString &configurationPath)
 {
 }
 
+QString ModStore::configurationPath() const
+{
+    return m_configurationPath;
+}
+
 std::optional<QList<Mod>> ModStore::loadAll(QString *errorMessage) const
 {
     const auto modList = readModList(errorMessage);
@@ -125,10 +130,21 @@ bool ModStore::install(const QString &archivePath,
                        const std::atomic_bool &cancelled,
                        QString *errorMessage) const
 {
+    return install(archivePath, modName, QString(), {}, cancelled, errorMessage);
+}
+
+bool ModStore::install(const QString &archivePath,
+                       const QString &modName,
+                       const QString &rootPath,
+                       const QSet<QString> &ignoredPaths,
+                       const std::atomic_bool &cancelled,
+                       QString *errorMessage) const
+{
     return installWith(
         modName,
         [&](const QString &extractedPath) {
-            return extractArchive(archivePath, extractedPath, cancelled, errorMessage);
+            return extractArchive(
+                archivePath, extractedPath, rootPath, ignoredPaths, cancelled, errorMessage);
         },
         errorMessage);
 }

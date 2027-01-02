@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QList>
+#include <QSet>
 #include <QString>
 
 #include <atomic>
@@ -30,6 +31,8 @@ class ModStore
 public:
     explicit ModStore(const QString &configurationPath);
 
+    QString configurationPath() const;
+
     // Sorted by priority.
     // Returns nothing and sets errorMessage if the mod list cannot be read.
     std::optional<QList<Mod>> loadAll(QString *errorMessage) const;
@@ -38,6 +41,17 @@ public:
     // Safe to call from a worker thread.
     bool install(const QString &archivePath,
                  const QString &modName,
+                 const std::atomic_bool &cancelled,
+                 QString *errorMessage) const;
+
+    // Extracts only the subtree under rootPath (relative to the archive root),
+    // skipping any archive-relative paths in ignoredPaths.
+    // Nothing is left behind if installing fails or is cancelled.
+    // Safe to call from a worker thread.
+    bool install(const QString &archivePath,
+                 const QString &modName,
+                 const QString &rootPath,
+                 const QSet<QString> &ignoredPaths,
                  const std::atomic_bool &cancelled,
                  QString *errorMessage) const;
 

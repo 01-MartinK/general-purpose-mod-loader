@@ -7,6 +7,7 @@ struct Configuration
     QString name;
     QString value;
     QString gamePath;
+    QString helper{};
 
     // Lowercases the name and replaces spaces with underscores.
     static QString valueFromName(const QString &name);

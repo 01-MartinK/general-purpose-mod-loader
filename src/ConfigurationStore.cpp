@@ -34,6 +34,8 @@ std::optional<Configuration> readConfiguration(const QString &filePath)
             configuration.value = content;
         else if (key == QLatin1String("gamePath"))
             configuration.gamePath = content;
+        else if (key == QLatin1String("helper"))
+            configuration.helper = content;
     }
 
     if (configuration.name.isEmpty() || configuration.value.isEmpty())
@@ -165,7 +167,8 @@ bool ConfigurationStore::writeConfiguration(const QString &folderPath,
 {
     const QString text = QStringLiteral("name=") + configuration.name
         + QStringLiteral("\nvalue=") + configuration.value
-        + QStringLiteral("\ngamePath=") + configuration.gamePath + QLatin1Char('\n');
+        + QStringLiteral("\ngamePath=") + configuration.gamePath
+        + QStringLiteral("\nhelper=") + configuration.helper + QLatin1Char('\n');
 
     QSaveFile file(QDir(folderPath).filePath(fileName));
     if (!file.open(QIODevice::WriteOnly | QIODevice::Text)

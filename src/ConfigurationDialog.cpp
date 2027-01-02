@@ -1,5 +1,8 @@
 #include "ConfigurationDialog.h"
 
+#include "helpers/Helper.h"
+
+#include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -34,6 +37,7 @@ ConfigurationDialog::ConfigurationDialog(const ConfigurationStore &store,
     , m_nameEdit(new QLineEdit(this))
     , m_valueLabel(new QLabel(this))
     , m_gamePathEdit(new QLineEdit(this))
+    , m_helperCombo(new QComboBox(this))
     , m_saveButton(new QPushButton(existing ? tr("Save") : tr("Create"), this))
 {
     setWindowTitle(existing ? tr("Edit configuration") : tr("Create configuration"));
@@ -42,9 +46,21 @@ ConfigurationDialog::ConfigurationDialog(const ConfigurationStore &store,
     m_valueLabel->setTextFormat(Qt::PlainText);
     m_valueLabel->setWordWrap(true);
 
+    m_helperCombo->addItem(QString(), QString());
+    for (const QString &helperName : availableHelpers())
+        m_helperCombo->addItem(helperName, helperName);
+
     if (existing) {
         m_nameEdit->setText(existing->name);
         m_gamePathEdit->setText(existing->gamePath);
+        if (!existing->helper.isEmpty()) {
+            int helperIndex = m_helperCombo->findData(existing->helper);
+            if (helperIndex < 0) {
+                helperIndex = m_helperCombo->count();
+                m_helperCombo->addItem(existing->helper, existing->helper);
+            }
+            m_helperCombo->setCurrentIndex(helperIndex);
+        }
     }
 
     auto *browseButton = new QToolButton(this);
@@ -61,6 +77,7 @@ ConfigurationDialog::ConfigurationDialog(const ConfigurationStore &store,
     form->addRow(tr("Name"), m_nameEdit);
     form->addRow(QString(), m_valueLabel);
     form->addRow(tr("Game path"), gamePathLayout);
+    form->addRow(tr("Helper"), m_helperCombo);
 
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(form);
@@ -107,7 +124,10 @@ void ConfigurationDialog::saveConfiguration()
 {
     const QString name = m_nameEdit->text().trimmed();
     const Configuration configuration{
-        name, Configuration::valueFromName(name), m_gamePathEdit->text()};
+        name,
+        Configuration::valueFromName(name),
+        m_gamePathEdit->text(),
+        m_helperCombo->currentData().toString()};
 
     QString errorMessage;
     const bool saved = m_originalValue
